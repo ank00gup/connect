@@ -1,0 +1,123 @@
+import { createSlice, createAsyncThunk } from '@reduxjs/toolkit'
+
+export const fetchContents = createAsyncThunk('contents/fetch', async () => {
+  const res = await fetch('https://closet-recruiting-api.azurewebsites.net/api/data')
+  if (!res.ok) throw new Error('Network response was not ok')
+  return res.json()
+})
+
+const initialState = {
+  allItems: [],
+  status: 'idle',
+  error: null,
+  filters: {
+    paid: false,
+    free: false,
+    viewOnly: false,
+  },
+  search: '',
+  sort: 'name',
+  priceRange: { min: 0, max: 999 },
+}
+
+const slice = createSlice({
+  name: 'contents',
+  initialState,
+  reducers: {
+    setFilter(state, action) {
+      const { key, value } = action.payload
+      if (key in state.filters) state.filters[key] = value
+    },
+    resetFilters(state) {
+      state.filters = { paid: false, free: false, viewOnly: false }
+      state.search = ''
+    },
+    setSearch(state, action) {
+      state.search = action.payload
+    },
+    setFiltersFromObject(state, action) {
+      const obj = action.payload || {}
+      state.filters.paid = !!obj.paid
+      state.filters.free = !!obj.free
+      state.filters.viewOnly = !!obj.viewOnly
+      if (typeof obj.search === 'string') state.search = obj.search
+      if (typeof obj.sort === 'string') state.sort = obj.sort
+      if (obj.priceRange && typeof obj.priceRange.min === 'number' && typeof obj.priceRange.max === 'number') {
+        state.priceRange = { min: obj.priceRange.min, max: obj.priceRange.max }
+      }
+    },
+    setSort(state, action) {
+      state.sort = action.payload
+    },
+    setPriceRange(state, action) {
+      state.priceRange = action.payload
+    }
+  },
+  extraReducers: (builder) => {
+    builder
+      .addCase(fetchContents.pending, (state) => {
+        state.status = 'loading'
+      })
+      .addCase(fetchContents.fulfilled, (state, action) => {
+        state.status = 'succeeded'
+        state.allItems = action.payload
+      })
+      .addCase(fetchContents.rejected, (state, action) => {
+        state.status = 'failed'
+        state.error = action.error.message
+      })
+  }
+})
+
+export const { setFilter, resetFilters, setSearch, setFiltersFromObject, setSort, setPriceRange } = slice.actions
+
+export const selectFilteredItems = (state) => {
+  const items = state.contents.allItems || []
+  const { paid, free, viewOnly } = state.contents.filters
+  const search = (state.contents.search || '').trim().toLowerCase()
+  const { min, max } = state.contents.priceRange
+
+  const MAP = {
+    paid: 0,
+    free: 1,
+    viewOnly: 2,
+  }
+
+  const selected = []
+  if (paid) selected.push(MAP.paid)
+  if (free) selected.push(MAP.free)
+  if (viewOnly) selected.push(MAP.viewOnly)
+
+  let out = items.filter((it) => {
+    if (selected.length === 0) return true
+    return selected.includes(Number(it.pricingOption))
+  })
+
+  if (selected.length && selected.includes(0)) {
+    out = out.filter((it) => {
+      const price = Number(it.price || 0)
+      return price >= min && price <= max
+    })
+  }
+
+  if (search.length > 0) {
+    out = out.filter((it) => {
+      const creator = (it.creator || '').toLowerCase()
+      const title = (it.title || '').toLowerCase()
+      return creator.includes(search) || title.includes(search)
+    })
+  }
+
+  const sort = state.contents.sort
+  if (sort === 'high') {
+    out = out.slice().sort((a, b) => Number(b.price || 0) - Number(a.price || 0))
+  } else if (sort === 'low') {
+    out = out.slice().sort((a, b) => Number(a.price || 0) - Number(b.price || 0))
+  } else {
+    out = out.slice().sort((a, b) => (a.title || '').localeCompare(b.title || ''))
+  }
+
+  return out
+}
+
+export default slice.reducer
